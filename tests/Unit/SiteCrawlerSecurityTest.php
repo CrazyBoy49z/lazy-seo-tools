@@ -10,6 +10,24 @@ function crawlerForSecurityTests(): SiteCrawlerService
     return new SiteCrawlerService(app(SeoAnalyzerService::class), new UrlNormalizer);
 }
 
+it('pins a validated public address and disables automatic redirects and proxies', function (): void {
+    $method = new ReflectionMethod(crawlerForSecurityTests(), 'requestOptions');
+    $options = $method->invoke(crawlerForSecurityTests(), 'https://8.8.8.8/page', [
+        'allow_private_networks' => false,
+    ]);
+
+    expect($options['allow_redirects'])->toBeFalse()
+        ->and($options['proxy'])->toBe('')
+        ->and($options['curl'][CURLOPT_RESOLVE])->toBe(['8.8.8.8:443:8.8.8.8']);
+});
+
+it('refuses to pin a private address', function (): void {
+    $method = new ReflectionMethod(crawlerForSecurityTests(), 'requestOptions');
+    $method->invoke(crawlerForSecurityTests(), 'http://127.0.0.1/', [
+        'allow_private_networks' => false,
+    ]);
+})->throws(RuntimeException::class, 'URL blocked by crawler security policy.');
+
 it('blocks private network targets by default', function (): void {
     $crawler = crawlerForSecurityTests();
     $method = new ReflectionMethod($crawler, 'isUrlAllowed');
