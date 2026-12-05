@@ -134,7 +134,7 @@ class SiteCrawlerService
                 $response = Http::timeout($timeout)
                     ->retry((int) $security['retry_times'], (int) $security['retry_sleep'], throw: false)
                     ->withHeaders(['User-Agent' => $userAgent])
-                    ->withOptions(['allow_redirects' => false])
+                    ->withOptions($this->requestOptions($currentUrl, $security))
                     ->get($currentUrl);
 
                 $status = $response->status();
@@ -231,7 +231,7 @@ class SiteCrawlerService
                 $response = Http::timeout($timeout)
                     ->retry((int) $security['retry_times'], (int) $security['retry_sleep'], throw: false)
                     ->withHeaders(['User-Agent' => $userAgent])
-                    ->withOptions(['allow_redirects' => false])
+                    ->withOptions($this->requestOptions($url, $security))
                     ->head($url);
                 $lastRequestAt = microtime(true);
 
@@ -240,7 +240,7 @@ class SiteCrawlerService
                     $response = Http::timeout($timeout)
                         ->retry((int) $security['retry_times'], (int) $security['retry_sleep'], throw: false)
                         ->withHeaders(['User-Agent' => $userAgent])
-                        ->withOptions(['allow_redirects' => false])
+                        ->withOptions($this->requestOptions($url, $security))
                         ->get($url);
                     $lastRequestAt = microtime(true);
                 }
@@ -431,6 +431,31 @@ class SiteCrawlerService
         return ! $this->hostResolvesToPrivateNetwork($host);
     }
 
+    /** @param array<string, mixed> $security @return array<string, mixed> */
+    protected function requestOptions(string $url, array $security): array
+    {
+        $options = ['allow_redirects' => false, 'proxy' => ''];
+
+        if ((bool) $security['allow_private_networks']) {
+            return $options;
+        }
+
+        $parts = parse_url($url);
+        $host = strtolower(rtrim((string) ($parts['host'] ?? ''), '.'));
+        $ips = $this->resolvedIpAddresses($host);
+
+        // Never let the HTTP client resolve the hostname again after validation.
+        if ($ips === [] || count(array_filter($ips, fn (string $ip): bool => ! $this->isPublicIp($ip))) > 0) {
+            throw new \RuntimeException('URL blocked by crawler security policy.');
+        }
+
+        $port = (int) ($parts['port'] ?? (strtolower((string) ($parts['scheme'] ?? '')) === 'https' ? 443 : 80));
+        $address = filter_var($ips[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? '['.$ips[0].']' : $ips[0];
+        $options['curl'] = [CURLOPT_RESOLVE => [trim($host, '[]').':'.$port.':'.$address]];
+
+        return $options;
+    }
+
     protected function hostMatches(string $host, array $patterns): bool
     {
         foreach ($patterns as $pattern) {
@@ -589,6 +614,7 @@ class SiteCrawlerService
             $response = Http::timeout($timeout)
                 ->retry((int) $security['retry_times'], (int) $security['retry_sleep'], throw: false)
                 ->withHeaders(['User-Agent' => $userAgent])
+                ->withOptions($this->requestOptions($robotsUrl, $security))
                 ->get($robotsUrl);
 
             if (! $response->successful()) {
